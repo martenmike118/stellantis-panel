@@ -19,6 +19,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#0f0f1e;color:#ddd;min-h
 .field input{width:100%;padding:12px 14px;background:#0f0f1e;border:1px solid #2a2a4e;border-radius:8px;color:white;font-size:15px;outline:none}
 .field input:focus{border-color:#4fc3f7}
 .btn-login{width:100%;padding:13px;background:#c41e3a;color:white;border:none;border-radius:8px;font-size:15px;font-weight:600;cursor:pointer;margin-top:6px}
+.btn-login:disabled{opacity:0.5;cursor:not-allowed}
 .login-err{background:#4d1b1b;color:#ef5350;border-radius:6px;padding:10px;font-size:13px;margin-top:10px;text-align:center;display:none}
 #app{display:none;min-height:100vh;flex-direction:column}
 header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #2a2a4e;position:sticky;top:0;z-index:10}
@@ -74,15 +75,15 @@ header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;just
       <p>License Control Panel</p>
     </div>
     <div class="field">
-      <label>Username</label>
-      <input type="text" id="loginUser" placeholder="admin"/>
+      <label>Admin Email</label>
+      <input type="email" id="loginUser" placeholder="admin@stellantis-iop.internal" autocomplete="username"/>
     </div>
     <div class="field">
       <label>Password</label>
-      <input type="password" id="loginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()"/>
+      <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"/>
     </div>
-    <button class="btn-login" onclick="doLogin()">Login</button>
-    <div class="login-err" id="loginErr">Wrong username or password</div>
+    <button class="btn-login" id="loginBtn" onclick="doLogin()">Login</button>
+    <div class="login-err" id="loginErr">Wrong email or password</div>
   </div>
 </div>
 
@@ -96,14 +97,12 @@ header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;just
   </header>
   <div class="main">
 
-    <!-- Stats -->
     <div class="stats">
       <div class="stat"><div class="stat-n" id="statTotal">0</div><div class="stat-l">Total</div></div>
       <div class="stat"><div class="stat-n" id="statActive" style="color:#66bb6a">0</div><div class="stat-l">Active</div></div>
       <div class="stat"><div class="stat-n" id="statOff" style="color:#ef5350">0</div><div class="stat-l">Disabled</div></div>
     </div>
 
-    <!-- ── Stellantis Credentials ── -->
     <div class="card">
       <div class="card-title">🔑 Stellantis Login Credentials</div>
       <div class="cred-show">
@@ -121,7 +120,6 @@ header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;just
       </div>
     </div>
 
-    <!-- ── Add Client ── -->
     <div class="card">
       <div class="card-title">➕ Activate New Client</div>
       <div class="add-row">
@@ -132,7 +130,6 @@ header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;just
       </div>
     </div>
 
-    <!-- ── Client List ── -->
     <div class="card">
       <div class="card-title">👥 Clients</div>
       <input class="search-input" type="text" id="srch" placeholder="Search by name or ID..." oninput="render()"/>
@@ -145,33 +142,62 @@ header{background:#1a1a2e;padding:14px 20px;display:flex;align-items:center;just
 <div class="toast" id="toast"></div>
 
 <script>
-const ADMIN_USER = 'admin';
-const ADMIN_PASS = 'stellantis2024';
-const SB_URL     = 'https://vhdokfvlzxvqijytqpgd.supabase.co';
-const SB_KEY     = 'sb_publishable_qzwkXxJWm6GqAwogA8CK1A_KEkv9sAA';
+// ── Public values: safe to expose, this is the Supabase project
+// anon key. It is READ-ONLY on both tables (enforced server-side
+// by Row Level Security). It cannot add, change or delete anything.
+const SB_URL = 'https://tqrennaowvkimqzefhhj.supabase.co';
+const SB_KEY = 'sb_publishable_MOIeH_DP-K6bzKsjr0NBKQ_8OvJlgNT';
 
 const sb = supabase.createClient(SB_URL, SB_KEY);
 let clients = [];
 let showingPass = false;
 let realPass = '';
 
-function doLogin() {
-  const u = document.getElementById('loginUser').value.trim();
-  const p = document.getElementById('loginPass').value.trim();
-  if (u === ADMIN_USER && p === ADMIN_PASS) {
+// ── REAL server-side login (Supabase Auth) ──
+// There is no password stored in this file. Supabase checks the
+// credentials on its own server and only then hands back a signed
+// session token that unlocks write access via RLS policies.
+async function doLogin() {
+  const email = document.getElementById('loginUser').value.trim();
+  const pass  = document.getElementById('loginPass').value;
+  const btn   = document.getElementById('loginBtn');
+  const err   = document.getElementById('loginErr');
+  err.style.display = 'none';
+  btn.disabled = true; btn.textContent = 'Checking...';
+
+  const { data, error } = await sb.auth.signInWithPassword({ email, password: pass });
+
+  btn.disabled = false; btn.textContent = 'Login';
+
+  if (error || !data.session) {
+    err.textContent = 'Wrong email or password';
+    err.style.display = 'block';
+    return;
+  }
+
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  loadCredentials();
+  loadClients();
+}
+
+async function logout() {
+  await sb.auth.signOut();
+  document.getElementById('loginScreen').style.display = 'flex';
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('loginPass').value = '';
+}
+
+// Restore session on page reload (so you don't log in every time)
+(async () => {
+  const { data } = await sb.auth.getSession();
+  if (data.session) {
     document.getElementById('loginScreen').style.display = 'none';
     document.getElementById('app').style.display = 'flex';
     loadCredentials();
     loadClients();
-  } else {
-    document.getElementById('loginErr').style.display = 'block';
   }
-}
-
-function logout() {
-  document.getElementById('loginScreen').style.display = 'flex';
-  document.getElementById('app').style.display = 'none';
-}
+})();
 
 function toast(msg, ok=true) {
   const t = document.getElementById('toast');
@@ -185,10 +211,8 @@ function toast(msg, ok=true) {
 async function loadCredentials() {
   const { data, error } = await sb.from('credentials').select('*').eq('id', 1).single();
   if (error || !data) {
-    // Create default credentials row if not exists
-    await sb.from('credentials').insert({ id: 1, username: 'redbluwitech@gmail.com', password: 'QQ2024qq' });
-    document.getElementById('showUser').textContent = 'redbluwitech@gmail.com';
-    realPass = 'QQ2024qq';
+    document.getElementById('showUser').textContent = '—';
+    realPass = '';
     return;
   }
   document.getElementById('showUser').textContent = data.username;
@@ -254,6 +278,14 @@ async function toggle(id, current) {
   toast(!current ? '✅ Enabled' : '⛔ Disabled');
 }
 
+async function setMinBuild(id) {
+  const val = parseInt(document.getElementById('mb-'+id).value || '0', 10);
+  const { error } = await sb.from('licenses').update({ min_build: val }).eq('id', id);
+  if (error) { toast('Failed: ' + error.message, false); return; }
+  await loadClients();
+  toast(val > 0 ? `🔒 Old EXE copies now blocked (needs build ${val}+)` : '✅ Version lock removed');
+}
+
 async function del(id, name) {
   if (!confirm('Remove ' + name + '?')) return;
   const { error } = await sb.from('licenses').delete().eq('id', id);
@@ -270,10 +302,19 @@ function stats() {
   document.getElementById('statOff').textContent    = clients.length - act;
 }
 
+// Escapes untrusted text before it is placed into innerHTML, so a
+// client name (or any other field) containing HTML/script can never
+// execute in the admin's browser (stored XSS protection).
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, ch => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[ch]));
+}
+
 function render() {
   const q = (document.getElementById('srch').value||'').toLowerCase();
   const f = clients.filter(c =>
-    c.name.toLowerCase().includes(q) || c.device_id.toLowerCase().includes(q));
+    (c.name||'').toLowerCase().includes(q) || (c.device_id||'').toLowerCase().includes(q));
   const el = document.getElementById('list');
   if (!f.length) { el.innerHTML = '<div class="empty">' + (clients.length ? 'No results' : 'No clients yet') + '</div>'; return; }
   const now = new Date();
@@ -282,14 +323,19 @@ function render() {
     const badge = !c.active ? '<span class="badge b-off">Disabled</span>'
                 : exp ? '<span class="badge b-off">Expired</span>'
                 : '<span class="badge b-on">Active</span>';
+    const safeId = esc(c.id);
     const tb = c.active
-      ? `<button class="btn-dis" onclick="toggle('${c.id}', true)">⛔ Disable</button>`
-      : `<button class="btn-en"  onclick="toggle('${c.id}', false)">✅ Enable</button>`;
+      ? `<button class="btn-dis" onclick="toggle('${safeId}', true)">⛔ Disable</button>`
+      : `<button class="btn-en"  onclick="toggle('${safeId}', false)">✅ Enable</button>`;
     return `<div class="client-item">
-      <div class="ci-top"><span class="ci-name">${c.name}</span>${badge}</div>
-      <div class="ci-id">${c.device_id}</div>
-      <div class="ci-meta">Added: ${c.created_at?.split('T')[0]||'—'} · ${c.expires ? 'Expires: '+c.expires : 'No expiry'}</div>
-      <div class="ci-actions">${tb}<button class="btn-del" onclick="del('${c.id}','${c.name}')">🗑 Remove</button></div>
+      <div class="ci-top"><span class="ci-name">${esc(c.name)||'—'}</span>${badge}</div>
+      <div class="ci-id">${esc(c.device_id)}</div>
+      <div class="ci-meta">Added: ${esc(c.created_at?.split('T')[0])||'—'} · ${c.expires ? 'Expires: '+esc(c.expires) : 'No expiry'} · Min build: ${esc(c.min_build||0)}</div>
+      <div class="ci-actions">${tb}<button class="btn-del" onclick="del('${safeId}','${esc(c.name||c.device_id)}')">🗑 Remove</button></div>
+      <div class="ci-actions" style="margin-top:8px">
+        <input type="number" min="0" placeholder="Required build #" id="mb-${safeId}" style="flex:2;padding:8px;background:#0f0f1e;border:1px solid #2a2a4e;border-radius:6px;color:white;font-size:12px" value="${esc(c.min_build||0)}"/>
+        <button class="btn-blue" style="flex:1;padding:8px;font-size:12px" onclick="setMinBuild('${safeId}')">🔒 Force Update</button>
+      </div>
     </div>`;
   }).join('');
 }
